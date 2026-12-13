@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import type { TelegramClient } from "@mtcute/web";
 import type { DriveFile, DriveConfig } from "../../types";
 import { formatBytes } from "../../lib/manifest";
 import { FileIcon } from "./FileIcon";
 import { FileCardThumbnail } from "./FileCardThumbnail";
-import { Pagination } from "../ui/Pagination";
+
+const PAGE_SIZE = 48;
 
 interface FileGridProps {
   client?: TelegramClient | null;
@@ -45,12 +46,36 @@ export function FileGrid({
   onOpenDetails,
   gridBoxSize = "large",
 }: FileGridProps) {
-  const [currentPage, setCurrentPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(24);
+  const [visibleCount, setVisibleCount] = useState<number>(PAGE_SIZE);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
+
+  const firstFile = files[0];
+  const lastFile = files[files.length - 1];
+  const listKey = `${firstFile?.topicId ?? ""}:${firstFile?.id ?? ""}:${lastFile?.id ?? ""}`;
+  const [prevListKey, setPrevListKey] = useState<string>(listKey);
+
+  if (listKey !== prevListKey) {
+    setPrevListKey(listKey);
+    setVisibleCount(PAGE_SIZE);
+  }
 
   useEffect(() => {
-    setCurrentPage(1);
-  }, [files]);
+    const el = loadMoreRef.current;
+    if (!el || loading || visibleCount >= files.length) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect();
+          setVisibleCount((prev) => Math.min(prev + PAGE_SIZE, files.length));
+        }
+      },
+      { root: null, rootMargin: "400px" }
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [visibleCount, files.length, loading]);
 
   const [contextMenu, setContextMenu] = useState<{
     visible: boolean;
@@ -153,16 +178,10 @@ export function FileGrid({
     );
   }
 
-  const totalItems = files.length;
-  const isAll = pageSize === 0 || pageSize >= totalItems;
-  const totalPages = isAll ? 1 : Math.ceil(totalItems / pageSize);
-
-  const paginatedFiles = isAll
-    ? files
-    : files.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const visibleFiles = files.slice(0, visibleCount);
 
   const groups = new Map<string, DriveFile[]>();
-  for (const f of paginatedFiles) {
+  for (const f of visibleFiles) {
     const d = new Date(f.date * 1000);
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
     if (!groups.has(key)) groups.set(key, []);
@@ -387,6 +406,28 @@ export function FileGrid({
           );
         })}
       </div>
+
+      {visibleCount < files.length && (
+        <div
+          ref={loadMoreRef}
+          className="flex flex-wrap items-center justify-center gap-3 pt-2 pb-8"
+        >
+          <button
+            type="button"
+            onClick={() => setVisibleCount((prev) => Math.min(prev + PAGE_SIZE, files.length))}
+            className="px-4 py-2 rounded-full bg-md-primary text-md-on-primary text-xs font-semibold hover:brightness-95 transition-all active:scale-95 cursor-pointer shadow-sm"
+          >
+            Load More ({files.length - visibleCount} remaining)
+          </button>
+          <button
+            type="button"
+            onClick={() => setVisibleCount(files.length)}
+            className="px-4 py-2 rounded-full bg-md-surface-container-high text-md-on-surface hover:bg-md-surface-container-highest border border-md-outline-variant/30 text-xs font-semibold transition-all active:scale-95 cursor-pointer"
+          >
+            Show All ({files.length})
+          </button>
+        </div>
+      )}
 
       {contextMenu.visible && contextMenu.file && (
         <div
